@@ -1,0 +1,6 @@
+{
+  "name": "ShopSphere – E-Commerce Product and Order Management System",
+  "description": "A complete e-commerce admin dashboard for managing products, categories, customers, orders, inventory, simulated payments, and sales analytics.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
