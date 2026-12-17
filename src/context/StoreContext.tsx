@@ -1,26 +1,23 @@
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import React, {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+} from 'react';
 import {
-  createUserWithEmailAndPassword,
-  GoogleAuthProvider,
-  onAuthStateChanged,
-  reload,
-  sendEmailVerification,
-  signInWithEmailAndPassword,
-  signInWithPopup,
-  signOut,
-  updateProfile,
-  type User,
-} from 'firebase/auth';
-import {
-  collection,
-  limit,
-  onSnapshot,
-  query,
-  where,
-} from 'firebase/firestore';
-import { auth, db, handleFirestoreError, OperationType } from '../lib/firebase';
-import { ensureAdminAndSeedWorkspace } from '../services/storeService';
+  fetchAuthStatus,
+  fetchStoreSnapshot,
+  loginAdminRequest,
+  logoutAdminRequest,
+  registerAdminRequest,
+  registerSnapshotListener,
+  setApiAuthToken,
+  type StoreSnapshot,
+} from '../services/storeService';
 import type {
+  AdminUser,
   Category,
   Customer,
   Order,
@@ -31,8 +28,9 @@ import type {
 } from '../types';
 
 interface StoreContextValue {
-  user: User | null;
+  user: AdminUser | null;
   authReady: boolean;
+  hasAdminAccount: boolean;
   dataLoading: boolean;
   seedingError: string | null;
   theme: 'light' | 'dark';
@@ -46,20 +44,19 @@ interface StoreContextValue {
   toasts: ToastMessage[];
   pushToast: (toast: Omit<ToastMessage, 'id'>) => void;
   dismissToast: (id: string) => void;
-  loginWithGoogle: () => Promise<void>;
   loginWithEmail: (email: string, password: string) => Promise<void>;
   registerAdmin: (fullName: string, email: string, password: string) => Promise<void>;
-  resendVerificationEmail: () => Promise<void>;
-  refreshAuthUser: () => Promise<void>;
   logout: () => Promise<void>;
 }
 
 const StoreContext = createContext<StoreContextValue | null>(null);
 
 export function StoreProvider({ children }: { children: React.ReactNode }) {
-  const [user, setUser] = useState<User | null>(null);
+  const [user, setUser] = useState<AdminUser | null>(null);
+  const [token, setToken] = useState<string | null>(null);
   const [authReady, setAuthReady] = useState(false);
-  const [dataLoading, setDataLoading] = useState(true);
+  const [hasAdminAccount, setHasAdminAccount] = useState(true);
+  const [dataLoading, setDataLoading] = useState(false);
   const [seedingError, setSeedingError] = useState<string | null>(null);
 
   const [theme, setTheme] = useState<'light' | 'dark'>(() => {
@@ -75,7 +72,19 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const [stockLogs, setStockLogs] = useState<StockLog[]>([]);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
 
-  const seededUidRef = useRef<string | null>(null);
+  const applySnapshot = useCallback((snapshot: StoreSnapshot) => {
+    setCategories(snapshot.categories);
+    setProducts(snapshot.products);
+    setCustomers(snapshot.customers);
+    setOrders(snapshot.orders);
+    setPayments(snapshot.payments);
+    setStockLogs(snapshot.stockLogs);
+  }, []);
+
+  useEffect(() => {
+    registerSnapshotListener(applySnapshot);
+    return () => registerSnapshotListener(null);
+  }, [applySnapshot]);
 
   useEffect(() => {
     const root = document.documentElement;
@@ -104,185 +113,95 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   useEffect(() => {
-    const unsubscribe = onAuthStateChanged(auth, (firebaseUser) => {
-      setUser(firebaseUser);
-      setAuthReady(true);
-      if (!firebaseUser) {
-        seededUidRef.current = null;
-        setCategories([]);
-        setProducts([]);
-        setCustomers([]);
-        setOrders([]);
-        setPayments([]);
-        setStockLogs([]);
-        setDataLoading(false);
-      }
-    });
-    return unsubscribe;
+    let active = true;
+    fetchAuthStatus()
+      .then((res) => {
+        if (active) setHasAdminAccount(res.hasAdmin);
+      })
+      .catch(() => {
+        if (active) setHasAdminAccount(false);
+      })
+      .finally(() => {
+        if (active) setAuthReady(true);
+      });
+    return () => {
+      active = false;
+    };
   }, []);
 
-  const uid = user?.uid ?? null;
-  const isVerified = Boolean(user?.emailVerified);
-
   useEffect(() => {
-    if (!authReady || !uid || !isVerified) {
-      if (authReady && (!uid || !isVerified)) {
-        setDataLoading(false);
-      }
+    setApiAuthToken(token);
+    if (!token || !user) {
+      setCategories([]);
+      setProducts([]);
+      setCustomers([]);
+      setOrders([]);
+      setPayments([]);
+      setStockLogs([]);
+      setDataLoading(false);
       return;
     }
 
     let cancelled = false;
     setDataLoading(true);
     setSeedingError(null);
-
-    const runInit = async () => {
-      if (seededUidRef.current !== uid) {
-        seededUidRef.current = uid;
-        try {
-          await ensureAdminAndSeedWorkspace({
-            uid,
-            email: user?.email || 'admin@shopsphere.local',
-            fullName: user?.displayName || user?.email?.split('@')[0] || 'Store Admin',
-            photoURL: user?.photoURL,
-          });
-        } catch (err) {
-          if (!cancelled) {
-            setSeedingError(err instanceof Error ? err.message : 'Failed to initialize store data.');
-          }
-        }
-      }
-    };
-
-    runInit();
-
-    const catPath = `stores/${uid}/categories`;
-    const prodPath = `stores/${uid}/products`;
-    const custPath = `stores/${uid}/customers`;
-    const ordPath = `stores/${uid}/orders`;
-    const payPath = `stores/${uid}/payments`;
-    const logPath = `stores/${uid}/stockLogs`;
-
-    const unsubCats = onSnapshot(
-      query(collection(db, 'stores', uid, 'categories'), where('ownerId', '==', uid), limit(100)),
-      (snap) => {
+    fetchStoreSnapshot()
+      .then((snapshot) => {
         if (!cancelled) {
-          setCategories(snap.docs.map((d) => d.data() as Category));
+          applySnapshot(snapshot);
         }
-      },
-      (error) => handleFirestoreError(error, OperationType.LIST, catPath)
-    );
-
-    const unsubProds = onSnapshot(
-      query(collection(db, 'stores', uid, 'products'), where('ownerId', '==', uid), limit(250)),
-      (snap) => {
+      })
+      .catch((err) => {
         if (!cancelled) {
-          setProducts(snap.docs.map((d) => d.data() as Product));
-          setDataLoading(false);
+          setSeedingError(
+            err instanceof Error ? err.message : 'Failed to load store data.'
+          );
         }
-      },
-      (error) => handleFirestoreError(error, OperationType.LIST, prodPath)
-    );
-
-    const unsubCusts = onSnapshot(
-      query(collection(db, 'stores', uid, 'customers'), where('ownerId', '==', uid), limit(250)),
-      (snap) => {
-        if (!cancelled) {
-          setCustomers(snap.docs.map((d) => d.data() as Customer));
-        }
-      },
-      (error) => handleFirestoreError(error, OperationType.LIST, custPath)
-    );
-
-    const unsubOrds = onSnapshot(
-      query(collection(db, 'stores', uid, 'orders'), where('ownerId', '==', uid), limit(250)),
-      (snap) => {
-        if (!cancelled) {
-          const list = snap.docs.map((d) => d.data() as Order);
-          list.sort((a, b) => b.orderDate.localeCompare(a.orderDate));
-          setOrders(list);
-        }
-      },
-      (error) => handleFirestoreError(error, OperationType.LIST, ordPath)
-    );
-
-    const unsubPays = onSnapshot(
-      query(collection(db, 'stores', uid, 'payments'), where('ownerId', '==', uid), limit(250)),
-      (snap) => {
-        if (!cancelled) {
-          const list = snap.docs.map((d) => d.data() as Payment);
-          list.sort((a, b) => b.paymentDate.localeCompare(a.paymentDate));
-          setPayments(list);
-        }
-      },
-      (error) => handleFirestoreError(error, OperationType.LIST, payPath)
-    );
-
-    const unsubLogs = onSnapshot(
-      query(collection(db, 'stores', uid, 'stockLogs'), where('ownerId', '==', uid), limit(200)),
-      (snap) => {
-        if (!cancelled) {
-          const list = snap.docs.map((d) => d.data() as StockLog);
-          list.sort((a, b) => b.loggedAt.localeCompare(a.loggedAt));
-          setStockLogs(list);
-        }
-      },
-      (error) => handleFirestoreError(error, OperationType.LIST, logPath)
-    );
+      })
+      .finally(() => {
+        if (!cancelled) setDataLoading(false);
+      });
 
     return () => {
       cancelled = true;
-      unsubCats();
-      unsubProds();
-      unsubCusts();
-      unsubOrds();
-      unsubPays();
-      unsubLogs();
     };
-  }, [authReady, uid, isVerified, user?.email, user?.displayName, user?.photoURL]);
-
-  const loginWithGoogle = useCallback(async () => {
-    const provider = new GoogleAuthProvider();
-    await signInWithPopup(auth, provider);
-  }, []);
+  }, [token, user, applySnapshot]);
 
   const loginWithEmail = useCallback(async (email: string, password: string) => {
-    await signInWithEmailAndPassword(auth, email.trim(), password);
+    const res = await loginAdminRequest({ email, password });
+    setApiAuthToken(res.token);
+    setToken(res.token);
+    setUser(res.user);
+    setHasAdminAccount(true);
   }, []);
 
-  const registerAdmin = useCallback(async (fullName: string, email: string, password: string) => {
-    const cred = await createUserWithEmailAndPassword(auth, email.trim(), password);
-    await updateProfile(cred.user, { displayName: fullName.trim() });
-    await sendEmailVerification(cred.user);
-    setUser({ ...cred.user });
-  }, []);
-
-  const resendVerificationEmail = useCallback(async () => {
-    if (auth.currentUser) {
-      await sendEmailVerification(auth.currentUser);
-      pushToast({
-        type: 'info',
-        title: 'Verification email sent',
-        description: `Check ${auth.currentUser.email} to verify your admin account.`,
-      });
-    }
-  }, [pushToast]);
-
-  const refreshAuthUser = useCallback(async () => {
-    if (auth.currentUser) {
-      await reload(auth.currentUser);
-      setUser(auth.currentUser ? ({ ...auth.currentUser } as User) : null);
-    }
-  }, []);
+  const registerAdmin = useCallback(
+    async (fullName: string, email: string, password: string) => {
+      const res = await registerAdminRequest({ fullName, email, password });
+      setApiAuthToken(res.token);
+      setToken(res.token);
+      setUser(res.user);
+      setHasAdminAccount(true);
+    },
+    []
+  );
 
   const logout = useCallback(async () => {
-    await signOut(auth);
+    try {
+      await logoutAdminRequest();
+    } catch {
+      // Clear client session regardless
+    }
+    setApiAuthToken(null);
+    setToken(null);
+    setUser(null);
   }, []);
 
   const value = useMemo<StoreContextValue>(
     () => ({
       user,
       authReady,
+      hasAdminAccount,
       dataLoading,
       seedingError,
       theme,
@@ -296,16 +215,14 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       toasts,
       pushToast,
       dismissToast,
-      loginWithGoogle,
       loginWithEmail,
       registerAdmin,
-      resendVerificationEmail,
-      refreshAuthUser,
       logout,
     }),
     [
       user,
       authReady,
+      hasAdminAccount,
       dataLoading,
       seedingError,
       theme,
@@ -319,11 +236,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       toasts,
       pushToast,
       dismissToast,
-      loginWithGoogle,
       loginWithEmail,
       registerAdmin,
-      resendVerificationEmail,
-      refreshAuthUser,
       logout,
     ]
   );

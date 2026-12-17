@@ -38,7 +38,7 @@ function ShopSphereShell() {
     );
   }
 
-  if (!user || !user.emailVerified) {
+  if (!user) {
     return <AuthScreen />;
   }
 

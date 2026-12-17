@@ -1,5 +1,3 @@
-import type { Timestamp } from 'firebase/firestore';
-
 export type OrderStatus =
   | 'Pending'
   | 'Confirmed'
@@ -29,24 +27,12 @@ export type NavSection =
   | 'payments'
   | 'reports';
 
-export interface AdminProfile {
+export interface AdminUser {
   uid: string;
   fullName: string;
   email: string;
   role: 'admin' | 'super_admin';
   avatarUrl: string;
-  createdAt?: Timestamp;
-  updatedAt?: Timestamp;
-}
-
-export interface StoreWorkspace {
-  ownerId: string;
-  storeName: string;
-  currency: string;
-  seeded: boolean;
-  lowStockThreshold: number;
-  createdAt?: Timestamp;
-  updatedAt?: Timestamp;
 }
 
 export interface Category {
@@ -56,8 +42,8 @@ export interface Category {
   slug: string;
   description: string;
   colorToken: string;
-  createdAt?: Timestamp;
-  updatedAt?: Timestamp;
+  createdAt?: string;
+  updatedAt?: string;
 }
 
 export interface Product {
@@ -76,8 +62,8 @@ export interface Product {
   status: ProductStatus;
   imageUrl: string;
   soldCount: number;
-  createdAt?: Timestamp;
-  updatedAt?: Timestamp;
+  createdAt?: string;
+  updatedAt?: string;
 }
 
 export interface Customer {
@@ -92,8 +78,8 @@ export interface Customer {
   address: string;
   registrationDate: string;
   isFictionalSample: boolean;
-  createdAt?: Timestamp;
-  updatedAt?: Timestamp;
+  createdAt?: string;
+  updatedAt?: string;
 }
 
 export interface OrderItem {
@@ -129,8 +115,8 @@ export interface Order {
   orderDate: string;
   notes: string;
   timeline: OrderTimelineEvent[];
-  createdAt?: Timestamp;
-  updatedAt?: Timestamp;
+  createdAt?: string;
+  updatedAt?: string;
 }
 
 export interface Payment {
@@ -146,8 +132,8 @@ export interface Payment {
   paymentDate: string;
   status: PaymentStatus;
   referenceNote: string;
-  createdAt?: Timestamp;
-  updatedAt?: Timestamp;
+  createdAt?: string;
+  updatedAt?: string;
 }
 
 export interface StockLog {
@@ -162,7 +148,7 @@ export interface StockLog {
   reason: string;
   orderId: string;
   loggedAt: string;
-  createdAt?: Timestamp;
+  createdAt?: string;
 }
 
 export interface ToastMessage {

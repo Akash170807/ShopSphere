@@ -111,7 +111,7 @@ export function AdminLayout({ activeSection, onNavigate, children }: AdminLayout
   }, [globalQuery, products, orders, customers]);
 
   const activeNav = NAV_ITEMS.find((n) => n.id === activeSection);
-  const displayName = user?.displayName || user?.email?.split('@')[0] || 'Store Admin';
+  const displayName = user?.fullName || user?.email?.split('@')[0] || 'Store Admin';
 
   return (
     <div className="min-h-screen flex bg-[#F8FAFC] dark:bg-[#0B1120] text-slate-900 dark:text-slate-100">
@@ -448,7 +448,7 @@ export function AdminLayout({ activeSection, onNavigate, children }: AdminLayout
                 className="flex items-center gap-2 pl-1.5 pr-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors whitespace-nowrap"
               >
                 <img
-                  src={user?.photoURL || ADMIN_AVATAR_PATH}
+                  src={user?.avatarUrl || ADMIN_AVATAR_PATH}
                   alt={displayName}
                   referrerPolicy="no-referrer"
                   className="w-7 h-7 rounded-md object-cover bg-slate-200 dark:bg-slate-700"
